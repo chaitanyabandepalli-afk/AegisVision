@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import io
+import logging
 import os
 import sys
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -15,6 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
+from starlette.concurrency import run_in_threadpool
 from torchvision import models
 
 
@@ -48,6 +51,7 @@ STRICT_CSP = (
     "frame-ancestors 'none'"
 )
 FEATURE_MODEL_LOCK = threading.Lock()
+logger = logging.getLogger("aegisvision.api")
 
 
 def get_cached_resnet18_weights_path() -> Path:
@@ -58,7 +62,8 @@ def get_cached_resnet18_weights_path() -> Path:
 def are_feature_weights_cached() -> bool:
     try:
         return get_cached_resnet18_weights_path().is_file()
-    except Exception:
+    except Exception as error:
+        logger.warning("Failed checking ResNet18 weight cache availability: %s", type(error).__name__)
         return False
 
 
@@ -88,11 +93,18 @@ async def lifespan(application: FastAPI):
     application.state.feature_model = None
     application.state.feature_transform = None
     application.state.feature_model_ready = False
+    logger.info(
+        "AegisVision API started (model_version=%s, threshold=%.4f, weights_cached=%s)",
+        application.state.model_version,
+        application.state.threshold,
+        are_feature_weights_cached(),
+    )
     yield
     application.state.model = None
     application.state.feature_model = None
     application.state.feature_transform = None
     application.state.feature_model_ready = False
+    logger.info("AegisVision API shutdown completed")
 
 
 app = FastAPI(
@@ -140,6 +152,7 @@ def load_feature_model(application: FastAPI) -> None:
     with FEATURE_MODEL_LOCK:
         if getattr(application.state, "feature_model_ready", False):
             return
+        started = time.perf_counter()
         weights = models.ResNet18_Weights.DEFAULT
         feature_model = models.resnet18(weights=weights)
         feature_model.fc = torch.nn.Identity()
@@ -147,6 +160,10 @@ def load_feature_model(application: FastAPI) -> None:
         application.state.feature_model = feature_model
         application.state.feature_transform = weights.transforms()
         application.state.feature_model_ready = True
+        logger.info(
+            "Loaded ResNet18 feature extractor in %.1f ms",
+            (time.perf_counter() - started) * 1000.0,
+        )
 
 
 def extract_resnet18_features(image: Image.Image) -> np.ndarray:
@@ -191,15 +208,82 @@ def model_info():
     }
 
 
+def decode_and_validate_image(
+    payload: bytes,
+    media_type: str,
+    expected_formats: set[str],
+) -> Image.Image:
+    try:
+        with Image.open(io.BytesIO(payload)) as image:
+            detected_format = image.format
+            width, height = image.size
+            if detected_format not in SUPPORTED_FORMATS:
+                logger.warning("Upload rejected: unsupported image_format=%s", detected_format)
+                raise HTTPException(
+                    status_code=415,
+                    detail=f"Unsupported image format. Supported formats: {', '.join(sorted(SUPPORTED_FORMATS))}.",
+                )
+            if detected_format not in expected_formats:
+                logger.warning(
+                    "Upload rejected: mime_mismatch media_type=%s detected_format=%s",
+                    media_type,
+                    detected_format,
+                )
+                raise HTTPException(
+                    status_code=415,
+                    detail="Image content does not match declared MIME type.",
+                )
+            if width <= 0 or height <= 0:
+                logger.warning("Upload rejected: invalid dimensions %sx%s", width, height)
+                raise HTTPException(status_code=400, detail="Corrupt or unsupported image.")
+            if width * height > MAX_IMAGE_PIXELS:
+                logger.warning("Upload rejected: pixel limit exceeded (%dx%d)", width, height)
+                raise HTTPException(
+                    status_code=413,
+                    detail="Image dimensions exceed the maximum allowed pixel limit.",
+                )
+            image.verify()
+
+        with Image.open(io.BytesIO(payload)) as image:
+            return image.convert("RGB")
+    except HTTPException:
+        raise
+    except Image.DecompressionBombError as error:
+        logger.warning("Upload rejected: Pillow DecompressionBombError (%s)", type(error).__name__)
+        raise HTTPException(
+            status_code=413,
+            detail="Image dimensions exceed the maximum allowed pixel limit.",
+        ) from error
+    except (UnidentifiedImageError, OSError, ValueError, EOFError, SyntaxError) as error:
+        logger.warning("Upload rejected: corrupt or unreadable image (%s)", type(error).__name__)
+        raise HTTPException(status_code=400, detail="Corrupt or unsupported image.") from error
+
+
+def _decode_and_predict(
+    payload: bytes,
+    media_type: str,
+    expected_formats: set[str],
+) -> float:
+    rgb = decode_and_validate_image(payload, media_type, expected_formats)
+    try:
+        features = extract_resnet18_features(rgb)
+        return float(app.state.model.predict_proba(features)[0, 1])
+    except Exception as error:
+        logger.exception("Inference failed (%s)", type(error).__name__)
+        raise HTTPException(status_code=503, detail="Model is not ready.") from error
+
+
 @app.post("/predict")
 async def predict(file: UploadFile = File(...)):
     try:
         if not is_classifier_loaded(app):
+            logger.error("Prediction rejected: classifier model is not loaded")
             raise HTTPException(status_code=503, detail="Model is not ready.")
 
         media_type = normalize_content_type(file.content_type)
         expected_formats = MIME_TO_FORMATS.get(media_type)
         if expected_formats is None:
+            logger.warning("Upload rejected: unsupported media_type=%s", media_type or "<empty>")
             raise HTTPException(
                 status_code=415,
                 detail=f"Unsupported media type. Supported formats: {', '.join(sorted(SUPPORTED_FORMATS))}.",
@@ -207,50 +291,18 @@ async def predict(file: UploadFile = File(...)):
 
         payload = await file.read(MAX_UPLOAD_BYTES + 1)
         if len(payload) > MAX_UPLOAD_BYTES:
+            logger.warning("Upload rejected: payload exceeded max_bytes=%d", MAX_UPLOAD_BYTES)
             raise HTTPException(status_code=413, detail="Maximum upload size is 15 MB.")
         if not payload:
+            logger.warning("Upload rejected: empty payload (media_type=%s)", media_type)
             raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
-        try:
-            with Image.open(io.BytesIO(payload)) as image:
-                detected_format = image.format
-                width, height = image.size
-                if detected_format not in SUPPORTED_FORMATS:
-                    raise HTTPException(
-                        status_code=415,
-                        detail=f"Unsupported image format. Supported formats: {', '.join(sorted(SUPPORTED_FORMATS))}.",
-                    )
-                if detected_format not in expected_formats:
-                    raise HTTPException(
-                        status_code=415,
-                        detail="Image content does not match declared MIME type.",
-                    )
-                if width <= 0 or height <= 0:
-                    raise HTTPException(status_code=400, detail="Corrupt or unsupported image.")
-                if width * height > MAX_IMAGE_PIXELS:
-                    raise HTTPException(
-                        status_code=413,
-                        detail="Image dimensions exceed the maximum allowed pixel limit.",
-                    )
-                image.verify()
-
-            with Image.open(io.BytesIO(payload)) as image:
-                rgb = image.convert("RGB")
-        except HTTPException:
-            raise
-        except Image.DecompressionBombError as error:
-            raise HTTPException(
-                status_code=413,
-                detail="Image dimensions exceed the maximum allowed pixel limit.",
-            ) from error
-        except (UnidentifiedImageError, OSError, ValueError, EOFError, SyntaxError) as error:
-            raise HTTPException(status_code=400, detail="Corrupt or unsupported image.") from error
-
-        try:
-            features = extract_resnet18_features(rgb)
-            probability = float(app.state.model.predict_proba(features)[0, 1])
-        except Exception as error:
-            raise HTTPException(status_code=503, detail="Model is not ready.") from error
+        probability = await run_in_threadpool(
+            _decode_and_predict,
+            payload,
+            media_type,
+            expected_formats,
+        )
 
         predicted_class = "AI-generated" if probability >= app.state.threshold else "Real"
 

@@ -22,12 +22,32 @@ const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 
 let selectedFile = null;
 let currentObjectUrl = null;
+let activeRequestController = null;
 
 function revokePreviewUrl() {
   if (currentObjectUrl) {
     URL.revokeObjectURL(currentObjectUrl);
     currentObjectUrl = null;
   }
+}
+
+function abortActiveRequest() {
+  if (activeRequestController) {
+    activeRequestController.abort();
+    activeRequestController = null;
+  }
+}
+
+function clearSelection() {
+  abortActiveRequest();
+  revokePreviewUrl();
+  selectedFile = null;
+  fileInput.value = "";
+  preview.removeAttribute("src");
+  previewWrap.hidden = true;
+  analyzeButton.disabled = true;
+  analyzeButton.textContent = "Analyze image";
+  resetButton.disabled = true;
 }
 
 function isSupportedImageFile(file) {
@@ -40,20 +60,24 @@ function isSupportedImageFile(file) {
 function setSelectedFile(file) {
   if (!file) return;
   if (!isSupportedImageFile(file)) {
+    clearSelection();
     showError("Unsupported file type. Use PNG, JPEG, BMP, TIFF, or WebP.");
     return;
   }
   if (file.size > MAX_UPLOAD_BYTES) {
+    clearSelection();
     showError("The image exceeds the 15 MB upload limit.");
     return;
   }
 
+  abortActiveRequest();
   revokePreviewUrl();
   selectedFile = file;
   currentObjectUrl = URL.createObjectURL(file);
   preview.src = currentObjectUrl;
   previewWrap.hidden = false;
   analyzeButton.disabled = false;
+  analyzeButton.textContent = "Analyze image";
   resetButton.disabled = false;
   result.replaceChildren();
 }
@@ -175,17 +199,14 @@ dropZone.addEventListener("drop", (event) => {
 });
 
 resetButton.addEventListener("click", () => {
-  revokePreviewUrl();
-  selectedFile = null;
-  fileInput.value = "";
-  preview.removeAttribute("src");
-  previewWrap.hidden = true;
-  analyzeButton.disabled = true;
-  resetButton.disabled = true;
+  clearSelection();
   result.replaceChildren();
 });
 
-window.addEventListener("beforeunload", revokePreviewUrl);
+window.addEventListener("beforeunload", () => {
+  abortActiveRequest();
+  revokePreviewUrl();
+});
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -194,6 +215,10 @@ form.addEventListener("submit", async (event) => {
     showError("Please select an image.");
     return;
   }
+
+  abortActiveRequest();
+  const controller = new AbortController();
+  activeRequestController = controller;
 
   const formData = new FormData();
   formData.append("file", file);
@@ -205,6 +230,7 @@ form.addEventListener("submit", async (event) => {
     const response = await fetch("/predict", {
       method: "POST",
       body: formData,
+      signal: controller.signal,
     });
 
     let payload = null;
@@ -223,12 +249,23 @@ form.addEventListener("submit", async (event) => {
       throw new Error("Received an invalid response from the prediction server.");
     }
 
-    renderPrediction(payload);
+    if (activeRequestController === controller) {
+      renderPrediction(payload);
+    }
   } catch (error) {
+    if (error && error.name === "AbortError") {
+      return;
+    }
+    if (activeRequestController !== controller) {
+      return;
+    }
     showError(error instanceof Error ? error.message : "Prediction failed.");
   } finally {
-    analyzeButton.disabled = false;
-    analyzeButton.textContent = "Analyze image";
+    if (activeRequestController === controller) {
+      activeRequestController = null;
+      analyzeButton.disabled = !selectedFile;
+      analyzeButton.textContent = "Analyze image";
+    }
   }
 });
 

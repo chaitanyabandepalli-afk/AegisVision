@@ -4,7 +4,12 @@ from pathlib import Path
 
 from PIL import Image
 
-from aegisvision.dataset import find_duplicate_hashes, inspect_image
+from aegisvision.dataset import (
+    find_duplicate_hashes,
+    inspect_image,
+    resolve_image_path,
+    supported_image_files,
+)
 
 
 def test_inspect_valid_png(tmp_path: Path):
@@ -51,3 +56,18 @@ def test_duplicate_hash_detection(tmp_path: Path):
     )
 
     assert find_duplicate_hashes(frame) == {first_result["sha256"]}
+
+
+def test_resolve_image_path_and_supported_files(tmp_path: Path):
+    image_path = tmp_path / "nested" / "sample.jpg"
+    image_path.parent.mkdir(parents=True)
+    Image.new("RGB", (8, 8), (10, 20, 30)).save(image_path, format="JPEG")
+    (tmp_path / "notes.txt").write_text("ignore", encoding="utf-8")
+
+    assert resolve_image_path(tmp_path, "nested/sample.jpg") == image_path
+    assert resolve_image_path(tmp_path, str(image_path)) == image_path
+    assert resolve_image_path(tmp_path, "nested/missing.jpg") is None
+    assert resolve_image_path(tmp_path, None) is None
+
+    assert supported_image_files(tmp_path) == [image_path]
+    assert supported_image_files(tmp_path / "does_not_exist") == []

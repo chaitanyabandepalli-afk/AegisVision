@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import io
+import logging
 from pathlib import Path
+import threading
 
 from PIL import Image
 from fastapi.testclient import TestClient
@@ -10,9 +13,18 @@ import app.backend.main as backend_main
 from app.backend.main import app
 
 
-def _image_bytes(image_format: str, size: tuple[int, int] = (32, 32)) -> bytes:
+def _image_bytes(image_format: str, size: tuple[int, int] = (32, 32), mode: str = "RGB") -> bytes:
     buffer = io.BytesIO()
-    Image.new("RGB", size, (128, 128, 128)).save(buffer, format=image_format)
+    if mode == "RGBA":
+        color = (128, 128, 128, 200)
+    elif mode == "L":
+        color = 128
+    elif mode == "P":
+        Image.new("RGB", size, (128, 128, 128)).convert("P").save(buffer, format=image_format)
+        return buffer.getvalue()
+    else:
+        color = (128, 128, 128)
+    Image.new(mode, size, color).save(buffer, format=image_format)
     return buffer.getvalue()
 
 
@@ -261,3 +273,140 @@ def test_frontend_js_uses_safe_dom_and_revokes_object_urls():
     assert "innerHTML" not in source
     assert "URL.revokeObjectURL(" in source
     assert "textContent" in source
+    assert '"image/jpg"' in source
+    assert "isValidPredictionPayload" in source
+    assert "AbortController" in source
+    assert "activeRequestController !== controller" in source
+    assert "analyzeButton.disabled = !selectedFile" in source
+
+
+def test_predict_all_supported_formats_and_modes():
+    cases = [
+        ("sample.png", _image_bytes("PNG", (64, 64), "RGBA"), "image/png"),
+        ("gray.png", _image_bytes("PNG", (64, 64), "L"), "image/png; charset=utf-8"),
+        ("palette.png", _image_bytes("PNG", (64, 64), "P"), "image/png"),
+        ("sample.jpg", _image_bytes("JPEG", (64, 64)), "image/jpg"),
+        ("sample.bmp", _image_bytes("BMP", (64, 64)), "image/x-ms-bmp"),
+        ("sample.tiff", _image_bytes("TIFF", (64, 64)), "image/tiff"),
+        ("sample.webp", _image_bytes("WEBP", (64, 64)), "image/webp"),
+    ]
+    with TestClient(app) as client:
+        for filename, payload_bytes, media_type in cases:
+            response = client.post(
+                "/predict",
+                files={"file": (filename, payload_bytes, media_type)},
+            )
+            assert response.status_code == 200, f"Failed for {filename} ({media_type})"
+            body = response.json()
+            assert body["class"] in {"Real", "AI-generated"}
+            assert 0.0 <= body["fake_probability"] <= 1.0
+            assert 0.0 <= body["confidence"] <= 1.0
+
+
+def test_reject_malformed_multipart_requests():
+    with TestClient(app) as client:
+        missing_field = client.post("/predict", files={"wrong": ("a.png", _image_bytes("PNG"), "image/png")})
+        non_multipart = client.post("/predict", json={"file": "not_multipart"})
+
+    assert missing_field.status_code == 422
+    assert non_multipart.status_code == 422
+
+
+def test_feature_load_failure_sanitized_and_logged(monkeypatch, caplog):
+    def fail_resnet(*args, **kwargs):
+        raise OSError("C:/secret/weights/path offline")
+
+    with TestClient(app) as client:
+        orig_ready = app.state.feature_model_ready
+        orig_model = app.state.feature_model
+        orig_transform = app.state.feature_transform
+        app.state.feature_model_ready = False
+        app.state.feature_model = None
+        app.state.feature_transform = None
+        monkeypatch.setattr(backend_main.models, "resnet18", fail_resnet)
+        try:
+            with caplog.at_level(logging.ERROR, logger="aegisvision.api"):
+                response = client.post(
+                    "/predict",
+                    files={"file": ("test.png", _image_bytes("PNG"), "image/png")},
+                )
+        finally:
+            app.state.feature_model_ready = orig_ready
+            app.state.feature_model = orig_model
+            app.state.feature_transform = orig_transform
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Model is not ready."
+    assert "secret" not in response.text
+    assert any("Inference failed" in record.message for record in caplog.records)
+
+
+def test_inference_failure_sanitized_and_logged(caplog):
+    class FailingClassifier:
+        def predict_proba(self, _features):
+            raise RuntimeError("C:/internal/traceback/leak")
+
+    with TestClient(app) as client:
+        original_model = app.state.model
+        app.state.model = FailingClassifier()
+        try:
+            with caplog.at_level(logging.ERROR, logger="aegisvision.api"):
+                response = client.post(
+                    "/predict",
+                    files={"file": ("test.png", _image_bytes("PNG"), "image/png")},
+                )
+        finally:
+            app.state.model = original_model
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Model is not ready."
+    assert "internal" not in response.text
+    assert any("Inference failed" in record.message for record in caplog.records)
+
+
+def test_concurrent_predict_requests_and_determinism(monkeypatch):
+    payload_bytes = _image_bytes("PNG", (64, 64))
+    worker_count = 4
+    barrier = threading.Barrier(worker_count, timeout=10.0)
+    init_calls = 0
+    original_resnet18 = backend_main.models.resnet18
+    original_extract = backend_main.extract_resnet18_features
+
+    def synchronized_extract(image):
+        barrier.wait()
+        return original_extract(image)
+
+    def counted_resnet18(*args, **kwargs):
+        nonlocal init_calls
+        init_calls += 1
+        return original_resnet18(*args, **kwargs)
+
+    monkeypatch.setattr(backend_main, "extract_resnet18_features", synchronized_extract)
+    monkeypatch.setattr(backend_main.models, "resnet18", counted_resnet18)
+    with TestClient(app) as client:
+        app.state.feature_model_ready = False
+        app.state.feature_model = None
+        app.state.feature_transform = None
+
+        def send_request(_idx):
+            return client.post(
+                "/predict",
+                files={"file": ("concurrent.png", payload_bytes, "image/png")},
+            )
+
+        with ThreadPoolExecutor(max_workers=worker_count) as executor:
+            responses = list(executor.map(send_request, range(worker_count)))
+
+    assert all(resp.status_code == 200 for resp in responses)
+    probabilities = {resp.json()["fake_probability"] for resp in responses}
+    classes = {resp.json()["class"] for resp in responses}
+    assert len(probabilities) == 1
+    assert len(classes) == 1
+    assert init_calls == 1
+
+
+def test_cors_allows_localhost_dev_ports():
+    with TestClient(app) as client:
+        localhost_cors = client.get("/health", headers={"Origin": "http://localhost:3000"})
+
+    assert localhost_cors.headers.get("access-control-allow-origin") == "http://localhost:3000"
