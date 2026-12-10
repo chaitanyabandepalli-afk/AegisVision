@@ -5,6 +5,7 @@ Pillow
 scipy
 scikit-image
 scikit-learn
+joblib
 matplotlib
 seaborn
 jupyter

@@ -13,12 +13,12 @@
 
 ## Inference flow
 
-1. The FastAPI lifespan loads the HOG pipeline once.
-2. The upload endpoint verifies the image with Pillow.
-3. The image is converted to grayscale and resized to 128 by 128.
-4. HOG features are extracted.
-5. The classifier outputs an AI-generated probability.
-6. A validation-selected threshold maps the probability to a class.
-7. The API returns the class, probability, model version, and explicit limitations.
+1. The FastAPI `lifespan` loads `models/aegisvision_resnet18_feature_baseline.joblib` (`aegisvision_resnet18_feature_v1`, validation-selected threshold `0.415`).
+2. `POST /predict` validates the MIME type (`image/*`), upload size (`<= 15 MB`), non-empty payload, Pillow `image.verify()`, RGB conversion, and supported format (`BMP`, `JPEG`, `PNG`, `TIFF`, `WEBP`).
+3. On the first `/predict` request, `load_feature_model()` lazy-loads ImageNet-pretrained ResNet18 (`ResNet18_Weights.DEFAULT` with `fc = Identity()`).
+4. `weights.transforms()` preprocesses the RGB image and extracts a 512-dimensional embedding under `torch.inference_mode()`.
+5. The standardized `LogisticRegression` pipeline outputs an AI-generated probability (`fake_probability`).
+6. The validation-selected threshold (`0.415`) maps probabilities `>= threshold` to `"AI-generated"` and `< threshold` to `"Real"`.
+7. The API returns the predicted class, predicted-class confidence, `fake_probability`, model metadata, and explicit limitations.
 
-The frontend calls `/predict` and displays the response. The frontend does not calculate or reinterpret model confidence.
+The vanilla HTML, CSS, and JavaScript frontend (`app/frontend/`) calls `/model` and `/predict` and displays the response without reinterpreting model confidence.

@@ -2,11 +2,7 @@
 
 ## Status
 
-**Dataset archive created and verified locally; Kaggle execution is pending
-user interaction.** No Kaggle GPU training or new model evaluation has been
-performed. The current FastAPI model remains
-`aegisvision_resnet18_feature_v1`; no model or production checkpoint has been
-replaced.
+**Phase 3 Kaggle GPU training was executed on validation and the resulting candidate was NOT approved for production.** The candidate did not meet the predeclared `+0.01` absolute improvement gate on both validation ROC-AUC and validation balanced accuracy. The current FastAPI production model remains `aegisvision_resnet18_feature_v1` (`models/aegisvision_resnet18_feature_baseline.joblib`); no production checkpoint has been replaced, and `test_evaluated` remains `false`.
 
 ## Existing state reused
 
@@ -179,19 +175,34 @@ test split has already been used by prior project experiments; no pristine
 one-time test claim is possible. External datasets remain unavailable or
 unverified as documented in the project tracker.
 
+## Phase 3 execution results and artifacts
+
+Local candidate artifacts from the Phase 3 run are stored under `models/phase3_candidate/` (note: the saved directory uses `models/phase3_candidate/` and `aegisvision_phase3_resnet18.pt`, whereas `verify_phase3_candidate.py` expects an export ZIP named `aegisvision_phase3_candidate_export.zip` containing `aegisvision_phase3_candidate.pt`):
+
+- Checkpoint: `models/phase3_candidate/aegisvision_phase3_resnet18.pt`
+- Metadata: `models/phase3_candidate/metadata.json`
+- Epoch history: `models/phase3_candidate/training_history.csv`
+- Validation predictions: `models/phase3_candidate/validation_predictions.csv`
+
+Recorded validation results (`ResNet18`, `image_size=160`, 5 epochs completed, `best_epoch=5`):
+
+| Metric | Existing Baseline | Phase 3 Candidate | Delta | Meets `+0.01` Gate |
+|---|---:|---:|---:|---|
+| Validation ROC-AUC | `0.646218` | `0.655134` | `+0.008916` | No |
+| Validation Balanced Accuracy | `0.610683` | `0.619235` (best at threshold `0.590`; `0.616841` at `0.5`) | `+0.008552` | No |
+
+Because neither metric reached the required `+0.01` absolute improvement (`production_approved: false`, `test_evaluated: false`), the Phase 3 candidate was not promoted or integrated into the FastAPI backend.
+
 ## Verification performed locally
 
 - Archive preflight passed: 3,877 train/validation images, zero test images,
   all manifest groups and hashes disjoint, pretrained weights found.
 - Notebook JSON parsed and every Python code cell compiled.
 - New Python helper scripts compiled.
-- Kaggle GPU training: **not run**.
-- Candidate validation metrics, checkpoint download, candidate inference, and
-  API integration: **pending Kaggle execution and user download**.
+- Phase 3 candidate training executed: 5 epochs recorded in
+  `models/phase3_candidate/training_history.csv`; `test_evaluated: false`.
+- Production approval and API integration: **rejected (`production_approved: false`); existing `aegisvision_resnet18_feature_v1` baseline retained**.
 
 ## Next phase
 
-Run the private Kaggle notebook once. Review actual validation metrics and the
-predeclared gate. If it passes, download and smoke-test the exported
-checkpoint. Only then consider a separate, tested API adapter and a carefully
-reported retrospective test evaluation; otherwise retain the current model.
+Keep the existing `aegisvision_resnet18_feature_v1` production baseline. Recover or acquire an independent external evaluation dataset and design a multi-seed validation protocol before considering any future model promotion.

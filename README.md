@@ -28,7 +28,7 @@ AegisVision aims to investigate a reproducible and explainable image detection p
 - Integrate a local LLM using Ollama to explain actual analysis results.
 - Maintain reproducible experiments and documentation.
 
-## Planned Technologies
+## Implemented Technologies
 
 - Python
 - OpenCV
@@ -36,17 +36,21 @@ AegisVision aims to investigate a reproducible and explainable image detection p
 - SciPy
 - scikit-image
 - scikit-learn
-- PyTorch
-- FastAPI
-- React
-- Tailwind CSS
-- Ollama
+- joblib
+- PyTorch & torchvision
+- FastAPI & Uvicorn
+- HTML, CSS, and JavaScript (`app/frontend/`)
 - Git and GitHub
+
+## Planned / Unimplemented Technologies
+
+- React and Tailwind CSS (frontend is currently vanilla HTML/CSS/JavaScript)
+- Ollama (local LLM result-explanation assistant is not yet implemented)
 
 ## Project Status
 Dataset integrity, generator-held-out experiments, robustness evaluation, and a CPU-safe FastAPI UI are implemented in the repository.
 
-The selected visual model uses pretrained ResNet18 features with a standardized logistic classifier. The held-out TIGAS test result is approximately 60.25% accuracy and 64.94% ROC-AUC. It is not a claim of real-world detector reliability. See [final project status](/reports/final_project_status.md) and [limitations](/docs/limitations.md).
+The active production model uses pretrained ResNet18 features with a standardized logistic classifier (`aegisvision_resnet18_feature_v1`). The held-out TIGAS test result is approximately 60.25% accuracy and 64.94% ROC-AUC. It is not a claim of real-world detector reliability. Subsequent Phase 2 CPU partial fine-tuning and Phase 3 Kaggle fine-tuning (`models/phase3_candidate/`) did not meet promotion criteria against the baseline and were not approved for production. See [final project status](/reports/final_project_status.md), [Phase 3 report](/docs/phase3_kaggle_gpu_report.md), and [limitations](/docs/limitations.md).
 
 ## Unified commands
 
