@@ -1,0 +1,12 @@
+{
+  "manifest": "data/manifests/aegisvision_group_experiment_preprocessed_manifest.csv",
+  "output_dir": "reports/reproducible_experiments",
+  "model_dir": "models",
+  "model": "hog",
+  "seeds": [42, 43, 44],
+  "max_iter": 2000,
+  "image_size": [128, 128],
+  "batch_size": 32,
+  "epochs": 5,
+  "learning_rate": 0.0001
+}

@@ -44,9 +44,22 @@ AegisVision aims to investigate a reproducible and explainable image detection p
 - Git and GitHub
 
 ## Project Status
-Currently in the initial setup and research planning phase.
+Dataset integrity, generator-held-out experiments, robustness evaluation, and a CPU-safe FastAPI UI are implemented in the repository.
 
-Models, datasets, experiments, evaluation results, and application features will be added progressively and documented as they are implemented.
+The selected visual model uses pretrained ResNet18 features with a standardized logistic classifier. The held-out TIGAS test result is approximately 60.25% accuracy and 64.94% ROC-AUC. It is not a claim of real-world detector reliability. See [final project status](/reports/final_project_status.md) and [limitations](/docs/limitations.md).
+
+## Unified commands
+
+```powershell
+.venv\Scripts\python.exe -m aegisvision.cli validate-dataset
+.venv\Scripts\python.exe -m aegisvision.cli build-manifest
+.venv\Scripts\python.exe -m aegisvision.cli train --model resnet18_feature --seeds 42 43 44
+.venv\Scripts\python.exe -m aegisvision.cli robustness
+.venv\Scripts\python.exe -m aegisvision.cli serve --host 127.0.0.1 --port 8000
+.venv\Scripts\python.exe -m aegisvision.cli test
+```
+
+For setup, architecture, data, experiments, API, and troubleshooting, see [setup](/docs/setup_windows.md), [architecture](/docs/architecture.md), [dataset](/docs/dataset.md), [experiments](/docs/experiments.md), [limitations](/docs/limitations.md), and [troubleshooting](/docs/troubleshooting.md).
 
 ## Responsible Use
 AegisVision is an experimental research project.

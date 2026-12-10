@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AegisVision - Image Analysis</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <main class="container">
+      <h1>AegisVision</h1>
+      <p class="subtitle">Experimental AI-generated image detector</p>
+
+      <form id="upload-form">
+        <div id="drop-zone" class="drop-zone">
+          <strong>Drop an image here</strong>
+          <span>or</span>
+          <label class="file-button" for="image">Choose an image</label>
+          <input id="image" name="file" type="file" accept="image/png,image/jpeg,image/bmp,image/tiff,image/webp" />
+        </div>
+        <div id="preview-wrap" class="preview-wrap" hidden>
+          <img id="preview" alt="Selected image preview" />
+        </div>
+        <div class="actions">
+          <button id="analyze-button" type="submit" disabled>Analyze image</button>
+          <button id="reset-button" type="button" class="secondary" disabled>Reset</button>
+        </div>
+      </form>
+
+      <section id="result" aria-live="polite"></section>
+    </main>
+    <script src="/static/app.js"></script>
+  </body>
+</html>

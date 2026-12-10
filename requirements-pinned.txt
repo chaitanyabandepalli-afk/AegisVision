@@ -1,0 +1,15 @@
+numpy==2.5.5
+pandas==3.1.1
+opencv-python==5.1.0.95
+Pillow==13.0.0
+scipy==1.18.1
+scikit-image==0.26.0
+scikit-learn==1.9.1
+torch==2.15.0
+torchvision==0.29.2
+matplotlib==3.11.2
+fastapi==0.165.2
+uvicorn==0.56.0
+python-multipart==0.0.34
+pytest==9.2.0
+httpx==0.29.0

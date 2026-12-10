@@ -1,48 +1,33 @@
-# Python cache
+# Python
 __pycache__/
 *.py[cod]
-*$py.class
-
-# Virtual environments
 .venv/
 venv/
-env/
+.pytest_cache/
+.mypy_cache/
 
-# Jupyter Notebook checkpoints
-.ipynb_checkpoints/
-
-# Environment variables and secrets
+# Environment secrets
 .env
 .env.*
-!.env.example
 
 # Dataset files
 data/raw/
+data/external/
 data/interim/
 data/processed/
+data/features/
 
-# Model weights and checkpoints
-models/*.pth
+# Model checkpoints and generated model artifacts
 models/*.pt
-models/*.onnx
-models/*.pkl
+models/*.pth
+models/phase3_candidate/
 models/*.joblib
-
-# Experiment outputs
-experiments/runs/
-experiments/logs/
+models/*.pkl
 
 # Generated reports and temporary files
-reports/results/
-reports/figures/
-
-# IDE settings
-.vscode/
-.idea/
-
-# Operating system files
+reports/
+*.log
 .DS_Store
 Thumbs.db
-
-# Logs
-*.log
+# Generated Python package metadata
+*.egg-info/
